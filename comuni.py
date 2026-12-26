@@ -38,7 +38,7 @@ FILE_REGISTRI = (FILE_REGISTRO, FILE_REGISTRO_ANONIMO, FILE_REGISTRO_XLSX,
                  FILE_REGISTRO_ANONIMO_XLSX, FILE_REGISTRO_HTML, FILE_REGISTRO_ANONIMO_HTML)
 CARTELLA_FEEDBACK = "NON_CONDIVIDERE_schede_feedback"
 CARTELLA_BACKUP = "backup"
-VERSIONE = "0.42.1"
+VERSIONE = "0.43.0"
 MAX_FILE_CONFIGURAZIONE = 5_000_000  # 5 MB per elenchi e file di testo del docente
 MAX_FILE_CSV = 20_000_000  # 20 MB per mappa e tabelle CSV (difesa da file enormi)
 MAX_BACKUP = 20  # quanti file conservare in backup/ (i piu' recenti)

@@ -27,6 +27,7 @@ import sys
 from datetime import datetime
 from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
 from comuni import (
     CARTELLA_BACKUP,
@@ -574,14 +575,95 @@ def _ripristina_cella(valore):
     return valore
 
 
+MARCATORE_SCHEDA_HTML = "<!-- scheda-feedback:Prove anonimizzate -->"
+FILE_INDICE_FEEDBACK = "indice.html"
+_CSS_SCHEDA = (
+    "body{font-family:Segoe UI,Arial,sans-serif;max-width:760px;margin:24px auto;padding:0 16px;"
+    "background:#F2F0E9;color:#1B2422;line-height:1.55;}"
+    "h1{font-size:20px;color:#0D262B;border-bottom:3px solid #C08A2E;padding-bottom:6px;}"
+    ".meta{color:#5E675F;font-size:13px;}"
+    ".feedback{background:#FFFFFF;border:1px solid #DCE1DA;padding:14px 16px;"
+    "white-space:pre-wrap;}"
+    ".voto{font-weight:600;font-size:16px;color:#0D262B;}"
+    "footer{margin-top:20px;color:#5E675F;font-size:12px;}"
+    "@media print{body{background:#FFFFFF;margin:0;max-width:none;}}"
+)
+_CSS_INDICE = (
+    "body{font-family:Segoe UI,Arial,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;"
+    "background:#F2F0E9;color:#1B2422;}"
+    "h1{font-size:20px;color:#0D262B;border-bottom:3px solid #C08A2E;padding-bottom:6px;}"
+    ".meta{color:#5E675F;font-size:13px;}"
+    "table{border-collapse:collapse;width:100%;background:#FFFFFF;font-size:14px;}"
+    "th{background:#0D262B;color:#FFFFFF;text-align:left;padding:7px 9px;}"
+    "td{border-bottom:1px solid #DCE1DA;padding:6px 9px;}"
+    "tr:nth-child(even) td{background:#F8F6EF;}"
+    "a{color:#1F5A63;}"
+    "footer{margin-top:18px;color:#5E675F;font-size:12px;}"
+    "@media print{body{background:#FFFFFF;margin:0;max-width:none;}}"
+)
+
+
+def _scheda_html(studente, codice, feedback, voto):
+    """Scheda di feedback stampabile in HTML (stessi dati del .txt)."""
+    data = datetime.now().astimezone().strftime("%d/%m/%Y")
+    titolo = escape(f"Scheda di feedback - {studente or 'studente'}")
+    voto_html = f"<p class='voto'>Voto: {escape(voto)}</p>\n" if voto else ""
+    return (
+        "<!DOCTYPE html>\n"
+        f"{MARCATORE_SCHEDA_HTML}\n"
+        "<html lang='it'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<title>{titolo}</title><style>{_CSS_SCHEDA}</style></head><body>"
+        "<h1>Scheda di feedback</h1>"
+        f"<p class='meta'>Studente: <strong>{escape(studente or 'studente')}</strong>"
+        f" - Codice {escape(codice)} - {data}</p>"
+        f"<div class='feedback'>{escape(feedback)}</div>\n"
+        f"{voto_html}"
+        f"<footer>Documento locale - Prove anonimizzate v{VERSIONE} - non condividere.</footer>"
+        "</body></html>\n")
+
+
+def _indice_schede_html(voci):
+    """Indice stampabile delle schede di feedback (collegamenti relativi ai file)."""
+    ordinate = sorted(voci, key=lambda voce: (voce["studente"].casefold(), voce["codice"]))
+    righe = []
+    for voce in ordinate:
+        collegamento = quote(voce["scheda"], safe="")
+        collegamento_testo = quote(voce["testo"], safe="")
+        righe.append(
+            f"<tr><td>{escape(voce['studente'] or 'studente')}</td>"
+            f"<td>{escape(voce['codice'])}</td><td>{escape(voce['voto'] or '')}</td>"
+            f"<td><a href=\"{collegamento}\">scheda</a> - "
+            f"<a href=\"{collegamento_testo}\">testo</a></td></tr>")
+    if not righe:
+        righe.append("<tr><td colspan='4'>Nessuna scheda: compila feedback_finale nella tabella."
+                     "</td></tr>")
+    data = datetime.now().astimezone().strftime("%d/%m/%Y %H:%M")
+    return (
+        "<!DOCTYPE html><html lang='it'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<title>Schede di feedback</title><style>{_CSS_INDICE}</style></head><body>"
+        "<h1>Schede di feedback</h1>"
+        f"<p class='meta'>Generate il {data} - {len(ordinate)} schede - "
+        "contengono nomi degli studenti: restano in locale.</p>"
+        "<table><thead><tr><th>Studente</th><th>Codice</th><th>Voto</th><th>Scheda</th></tr>"
+        f"</thead><tbody>{''.join(righe)}</tbody></table>"
+        f"<footer>Prove anonimizzate v{VERSIONE} - documento locale.</footer>"
+        "</body></html>\n")
+
+
 def esporta_feedback(tabella, cartella=None):
-    """Crea una scheda .txt per studente con feedback_finale (e voto_docente se compilato)."""
+    """Crea una scheda per studente (testo .txt e HTML stampabile) con feedback e voto.
+
+    Scrive anche `indice.html` con i collegamenti alle schede. I file di studenti non piu'
+    presenti in tabella vengono rimossi (solo quelli generati dal programma).
+    """
     tabella = Path(tabella)
     if not tabella.exists():
         raise FileNotFoundError(f"Tabella non trovata: {tabella}")
     destinazione = Path(cartella) if cartella else tabella.parent / CARTELLA_FEEDBACK
     destinazione.mkdir(parents=True, exist_ok=True)
-    creati, usati = [], set()
+    creati, creati_html, usati, voci = [], [], set(), []
     for riga in leggi_righe_csv(tabella):
         feedback = _ripristina_cella(riga.get("feedback_finale"))
         if not feedback:
@@ -598,21 +680,31 @@ def esporta_feedback(tabella, cartella=None):
             contatore += 1
         usati.add(nome.lower())
         percorso = destinazione / f"{nome}.txt"
-        righe = [f"Scheda di feedback - {studente or 'studente'}", "", feedback]
         voto = _ripristina_cella(riga.get("voto_docente"))
+        righe = [f"Scheda di feedback - {studente or 'studente'}", "", feedback]
         if voto:
             righe += ["", f"Voto: {voto}"]
         scrivi_testo_sicuro(percorso, "\n".join(righe) + "\n")
+        percorso_html = destinazione / f"{nome}.html"
+        scrivi_testo_sicuro(percorso_html, _scheda_html(studente, codice, feedback, voto))
         creati.append(percorso)
-    rimossi = _rimuovi_schede_orfane(destinazione, {p.name.lower() for p in creati})
+        creati_html.append(percorso_html)
+        voci.append({"studente": studente, "codice": codice, "voto": voto,
+                     "scheda": percorso_html.name, "testo": percorso.name})
+    nomi_attuali = ({p.name.lower() for p in creati}
+                    | {p.name.lower() for p in creati_html}
+                    | {FILE_INDICE_FEEDBACK.lower()})
+    rimossi = _rimuovi_schede_orfane(destinazione, nomi_attuali)
+    indice = destinazione / FILE_INDICE_FEEDBACK
+    scrivi_testo_sicuro(indice, _indice_schede_html(voci))
     return {"cartella": destinazione, "creati": len(creati), "file": creati,
-            "rimossi": rimossi}
+            "file_html": creati_html, "indice": indice, "rimossi": rimossi}
 
 
 def _rimuovi_schede_orfane(cartella, nomi_attuali):
     """Elimina le schede generate in precedenza per studenti non piu' in tabella.
 
-    Toca solo i .txt che iniziano con l'intestazione generata da questo programma:
+    Toca solo i file con l'intestazione o il marcatore generati da questo programma:
     eventuali file aggiunti a mano nella cartella restano intatti.
     """
     rimossi = 0
@@ -622,15 +714,21 @@ def _rimuovi_schede_orfane(cartella, nomi_attuali):
         return 0
     for percorso in voci:
         try:
-            if (percorso.suffix.lower() != ".txt"
-                    or percorso.name.lower() in nomi_attuali
+            if (percorso.name.lower() in nomi_attuali
                     or percorso.is_symlink() or not percorso.is_file()):
                 continue
+            suffisso = percorso.suffix.lower()
+            if suffisso not in (".txt", ".html"):
+                continue
             with percorso.open("rb") as file:
-                inizio = file.read(64)
+                inizio = file.read(160)
         except OSError:
             continue
-        if not inizio.startswith(b"Scheda di feedback - "):
+        if suffisso == ".txt":
+            generato = inizio.startswith(b"Scheda di feedback - ")
+        else:
+            generato = MARCATORE_SCHEDA_HTML.encode("utf-8") in inizio
+        if not generato:
             continue
         try:
             percorso.unlink()
@@ -914,7 +1012,8 @@ def main():
         print(f"Attenzione: {risultato['avviso_voto']}")
     if args.esporta_feedback:
         esito_feedback = esporta_feedback(risultato["uscita"])
-        print(f"Schede feedback: {esito_feedback['creati']} file in {esito_feedback['cartella']}")
+        print(f"Schede feedback: {esito_feedback['creati']} in {esito_feedback['cartella']} "
+              "(testo, HTML e indice.html)")
         if esito_feedback.get("rimossi"):
             print(f"Schede di studenti non piu' in tabella rimosse: {esito_feedback['rimossi']}")
     return 0

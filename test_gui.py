@@ -1097,8 +1097,52 @@ class TestGui(unittest.TestCase):
                 self.assertIn("revisione/", app.lbl_stato.cget("text"))
                 copie = list((uscita / comuni.CARTELLA_BACKUP).glob("revisione_*.bak"))
                 self.assertEqual(len(copie), 1)
+
+                # Termine cambiato senza premere Cerca: la sostituzione ricalcola da sola
+                # (i numeri del riepilogo e il testo sostituito restano coerenti).
+                finestra.var_trova.set("prova")
+                self.assertEqual(str(finestra.btn_sostituisci.cget("state")), "disabled")
+                self.assertIn("premi Cerca", finestra.lbl_esito.cget("text"))
+                finestra.var_sostituisci.set("[Y]")
+                finestra._sostituisci()
+                self.assertEqual((revisione / f"{codice}.txt").read_text(encoding="utf-8"),
+                                 "[X] di [Y]\n")
+                # "prova" compare anche nell'altra prova revisionata: il ricalcolo lo conta.
+                self.assertIn("Sostituite 3 occorrenze in 2 file",
+                              finestra.lbl_esito.cget("text"))
+
+                # Testo da cercare uguale a quello di sostituzione: nessuna modifica.
+                finestra.var_trova.set("[X]")
+                self.assertEqual(len(finestra._cerca()), 1)
+                finestra.var_sostituisci.set("[X]")
+                finestra._sostituisci()
+                self.assertEqual((revisione / f"{codice}.txt").read_text(encoding="utf-8"),
+                                 "[X] di [Y]\n")
+                self.assertEqual(len(list((uscita / comuni.CARTELLA_BACKUP)
+                                          .glob("revisione_*.bak"))), 3)  # 1 + 2 file modificati
             finally:
                 finestra.destroy()
+        finally:
+            app.destroy()
+
+    def test_passo2_richiede_testi_di_revisione(self):
+        uscita = self.tmp / "uscita-solo-originale"
+        revisione = uscita / "revisione"
+        revisione.mkdir(parents=True)
+        # C'e' solo la trascrizione originale (usata dal Diff): non e' una prova da inviare.
+        (revisione / "testo_originale.txt").write_text("originale\n", encoding="utf-8")
+        app = self._nuova_app()
+        try:
+            app.var_prove.set(str(self.tmp / "prove"))
+            app.var_classe.set(str(self.tmp / "classe.txt"))
+            app.var_uscita.set(str(uscita))
+            app.var_consegna.set(str(self.tmp / "consegna.txt"))
+            app.var_griglia.set(str(self.tmp / "griglia.txt"))
+            app.var_istruzioni.set("")
+            app.var_elenco.set("")
+            app.var_conferma.set(True)
+            app._passo2()
+            self.assertFalse((uscita / lotto.FILE_BUNDLE).exists())
         finally:
             app.destroy()
 
@@ -1117,9 +1161,20 @@ class TestGui(unittest.TestCase):
             voci = {voce["titolo"]: voce for voce in self.gui.dati_controllo(
                 uscita, classe=str(self.tmp / "classe.txt"), proponi_voto=True)}
             self.assertEqual(voci["Testi in revisione"]["livello"], "ok")
+            self.assertEqual(voci["Nomi e dati nei testi"]["livello"], "ok")
             self.assertEqual(voci["Abbinamenti"]["livello"], "ok")
             self.assertEqual(voci["File per l'IA"]["livello"], "problema")
             self.assertEqual(voci["Tabella voti"]["livello"], "attenzione")
+            # Un nome rimasto in un testo di revisione viene segnalato dal controllo.
+            mappa = lotto.leggi_mappa(uscita / lotto.FILE_MAPPA)
+            codice = mappa["a.txt"]["codice"]
+            revisione = uscita / "revisione"
+            (revisione / f"{codice}.txt").write_text("Ciao Mario Rossi\n", encoding="utf-8")
+            voci = {voce["titolo"]: voce for voce in self.gui.dati_controllo(
+                uscita, classe=str(self.tmp / "classe.txt"), proponi_voto=True)}
+            self.assertEqual(voci["Nomi e dati nei testi"]["livello"], "problema")
+            self.assertIn(codice, voci["Nomi e dati nei testi"]["dettaglio"])
+            self.assertIn("1 elemento in 1 testo", voci["Nomi e dati nei testi"]["dettaglio"])
             (uscita / lotto.FILE_BUNDLE).write_text("Testo con Mario Rossi\n", encoding="utf-8")
             voci = {voce["titolo"]: voce for voce in self.gui.dati_controllo(
                 uscita, classe=str(self.tmp / "classe.txt"), proponi_voto=True)}
@@ -1171,7 +1226,11 @@ class TestGui(unittest.TestCase):
             chip = app.chip_ocr.cget("text")
             self.assertIn("OCR ok" if chip.startswith("\u25cf") else "OCR no", chip)
             self.assertEqual(app.lbl_sottotitolo_testata.winfo_manager(), "")
+            # La barra orizzontale compare solo se le colonne non entrano nella finestra.
+            app._adatta_scorrimento_elenco(mock.Mock(width=600))
             self.assertEqual(app.scorri_elenco_orizzontale.winfo_manager(), "grid")
+            app._adatta_scorrimento_elenco(mock.Mock(width=1400))
+            self.assertEqual(app.scorri_elenco_orizzontale.winfo_manager(), "")
             self.assertTrue(app._sottotitoli_card)
             self.assertTrue(all(lbl.winfo_manager() == "" for lbl in app._sottotitoli_card))
             app._adatta_layout(mock.Mock(widget=app, width=1120))
@@ -1243,6 +1302,91 @@ class TestGui(unittest.TestCase):
             app._annulla_importazione()
         finally:
             app.destroy()
+
+
+    def test_scansione_privacy_gui(self):
+        uscita = self.tmp / "uscita-scan"
+        app = self._nuova_app()
+        try:
+            app.var_prove.set(str(self.tmp / "prove"))
+            app.var_classe.set(str(self.tmp / "classe.txt"))
+            app.var_uscita.set(str(uscita))
+            app.var_consegna.set("")
+            app.var_griglia.set("")
+            app.var_istruzioni.set("")
+            app.var_elenco.set("")
+            app._passo1()
+            mappa = lotto.leggi_mappa(uscita / lotto.FILE_MAPPA)
+            codice = mappa["a.txt"]["codice"]
+            revisione = uscita / "revisione"
+            (revisione / f"{codice}.txt").write_text(
+                "Ciao Mario Rossi\ncontatto mario.rossi@esempio.it\n", encoding="utf-8")
+            app._scansiona_revisione()
+            app.update()
+            finestre = [w for w in app.winfo_children()
+                        if isinstance(w, self.gui.FinestraScansionePrivacy)]
+            self.assertEqual(len(finestre), 1)
+            finestra = finestre[0]
+            finestra.withdraw()
+            finestra.update()
+            try:
+                self.assertEqual(len(finestra.tree.get_children()), 2)
+                valori = [finestra.tree.item(i, "values")
+                          for i in finestra.tree.get_children()]
+                self.assertEqual({voce[2] for voce in valori}, {"nome classe", "email"})
+                self.assertEqual(str(finestra.btn_apri.cget("state")), "disabled")
+                finestra.tree.selection_set(finestra.tree.get_children()[0])
+                finestra._aggiorna_pulsanti()
+                self.assertEqual(str(finestra.btn_apri.cget("state")), "normal")
+                with mock.patch.object(finestra, "al_apri") as apri:
+                    finestra._apri_selezionato()
+                    apri.assert_called_once_with(codice)
+                self.assertIn("2 elementi in 1 testo",
+                              finestra.lbl_esito.cget("text"))
+                # Il testo si apre nell'editor dalla finestra principale.
+                app._apri_codice_revisione(codice)
+                app.update()
+                editori = [w for w in app.winfo_children()
+                           if isinstance(w, self.gui.EditorTesto)]
+                self.assertEqual(len(editori), 1)
+                editori[0].destroy()
+            finally:
+                finestra.destroy()
+        finally:
+            app.destroy()
+
+    def test_zoom_interfaccia(self):
+        app = self._nuova_app()
+        try:
+            self.assertEqual(app._zoom_interfaccia, self.gui.ZOOM_INTERFACCIA_DEFAULT)
+            base = float(app.tk.call("tk", "scaling"))
+            self.assertEqual(int(app.tree.column("codice", "minwidth")), 80)
+            app._cambia_zoom_interfaccia(self.gui.PASSO_ZOOM_INTERFACCIA)
+            self.assertEqual(app._zoom_interfaccia, 110)
+            self.assertAlmostEqual(float(app.tk.call("tk", "scaling")) / base, 1.1, places=2)
+            self.assertEqual(int(app.tree.column("codice", "minwidth")), round(80 * 1.1))
+            salvate = json.loads((self.tmp / self.gui.FILE_IMPOSTAZIONI)
+                                 .read_text(encoding="utf-8"))
+            self.assertEqual(salvate["zoom_interfaccia"], 110)
+            app._cambia_zoom_interfaccia(0)
+            self.assertEqual(app._zoom_interfaccia, 100)
+            self.assertEqual(int(app.tree.column("codice", "minwidth")), 80)
+            # Limite massimo: non va oltre e non riscrive nulla di incoerente.
+            app._zoom_interfaccia = self.gui.ZOOM_INTERFACCIA_MAX
+            app._applica_zoom_interfaccia()
+            app._cambia_zoom_interfaccia(self.gui.PASSO_ZOOM_INTERFACCIA)
+            self.assertEqual(app._zoom_interfaccia, self.gui.ZOOM_INTERFACCIA_MAX)
+        finally:
+            app.destroy()
+        # Un valore assurdo nel file impostazioni viene ignorato.
+        impostazioni = self.tmp / self.gui.FILE_IMPOSTAZIONI
+        impostazioni.write_text('{"zoom_interfaccia": 500}', encoding="utf-8")
+        app = self._nuova_app()
+        try:
+            self.assertEqual(app._zoom_interfaccia, self.gui.ZOOM_INTERFACCIA_DEFAULT)
+        finally:
+            app.destroy()
+            impostazioni.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

@@ -41,10 +41,12 @@
    Il menu **File → Statistiche del lotto…** mostra grafici di stati, voti e proposte IA;
    **File → Controllo del lotto…** (**Ctrl+Shift+K**) elenca cosa controllare prima di
    condividere il file per l'IA (testi mancanti, nomi residui, righe incomplete);
-   nell'editor **Ctrl+rotella** (o Ctrl+più/Ctrl+meno) ingrandisce il testo.
-6. **Crea schede feedback** per avere un `.txt` per studente (le schede di studenti non più
-   presenti in tabella vengono rimosse); **Svuota lotto…** per ricominciare (rimuove anche
-   l'eventuale mappa cifrata).
+   nell'editor **Ctrl+rotella** (o Ctrl+più/Ctrl+meno) ingrandisce il testo;
+   il menu **Vista** (o **Ctrl+più/Ctrl+meno**, **Ctrl+Shift+0** per 100%) regola lo zoom
+   dell'interfaccia; **File → Scansiona i testi in revisione…** cerca nomi e dati residui.
+6. **Crea schede feedback** per avere un `.txt` e un `.html` stampabile per studente, con
+   `indice.html` (le schede di studenti non più presenti in tabella vengono rimosse);
+   **Svuota lotto…** per ricominciare (rimuove anche l'eventuale mappa cifrata).
 
 Promemoria:
 

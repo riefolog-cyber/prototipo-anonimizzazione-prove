@@ -1045,6 +1045,13 @@ class TestLotto(unittest.TestCase):
             lotto.sostituisci_in_revisione(self.uscita, "  ", "x")
         with self.assertRaises(RuntimeError):
             lotto.cerca_in_revisione(self.uscita, "")
+        # Stesso testo da cercare e da sostituire: rifiutato, nessun nuovo backup.
+        copie_prima = sorted(p.name for p in (self.uscita / comuni.CARTELLA_BACKUP)
+                             .glob("revisione_*.bak"))
+        with self.assertRaises(RuntimeError):
+            lotto.sostituisci_in_revisione(self.uscita, "[NOME]", "[NOME]")
+        self.assertEqual(sorted(p.name for p in (self.uscita / comuni.CARTELLA_BACKUP)
+                                .glob("revisione_*.bak")), copie_prima)
 
     def test_sostituzione_ignora_prove_escluse(self):
         self._elabora()
@@ -1058,6 +1065,41 @@ class TestLotto(unittest.TestCase):
         self.assertEqual((esito["file"], esito["sostituzioni"]), (0, 0))
         escluso = revisione / f"{codice}.txt{lotto.SUFFISSO_ESCLUSO}"
         self.assertEqual(escluso.read_text(encoding="utf-8"), "Segreto da togliere\n")
+
+
+    def test_scansione_privacy_testi_revisione(self):
+        self._elabora()
+        mappa = lotto.leggi_mappa(self.uscita / lotto.FILE_MAPPA)
+        codice_mario = mappa["a.txt"]["codice"]
+        codice_giulia = mappa["b.txt"]["codice"]
+        revisione = self.uscita / "revisione"
+        (revisione / f"{codice_mario}.txt").write_text(
+            "Ciao Mario Rossi,\nscrivi a mario.rossi@esempio.it oppure al 333 1234567.\n"
+            "Classe 4^B - scuola media Galilei.\n", encoding="utf-8")
+        (revisione / f"{codice_giulia}.txt").write_text(
+            "Testo pulito, nessun riferimento.\n", encoding="utf-8")
+        elenco = self.base / "elenco.txt"
+        elenco.write_text("Galilei\n", encoding="utf-8")
+        esito = lotto.scansione_privacy(self.uscita, classe=self.base / "classe.txt",
+                                        elenco=elenco)
+        self.assertEqual(esito["testi"], 2)
+        trovate = {(voce["codice"], voce["riga"], voce["tipo"], voce["valore"])
+                   for voce in esito["segnalazioni"]}
+        self.assertIn((codice_mario, 1, "nome classe", "Mario Rossi"), trovate)
+        self.assertIn((codice_mario, 2, "email", "mario.rossi@esempio.it"), trovate)
+        self.assertIn((codice_mario, 2, "telefono", "333 1234567"), trovate)
+        self.assertIn((codice_mario, 3, "termine extra", "Galilei"), trovate)
+        self.assertFalse([voce for voce in esito["segnalazioni"]
+                          if voce["codice"] == codice_giulia])
+        # Senza classe ne' elenco termini si controllano solo i dati personali.
+        solo_dati = lotto.scansione_privacy(self.uscita)
+        self.assertEqual({voce["tipo"] for voce in solo_dati["segnalazioni"]},
+                         {"email", "telefono"})
+        # Le prove escluse non vengono esaminate.
+        self.assertTrue(lotto.escludi_prova(self.uscita, codice_mario))
+        dopo = lotto.scansione_privacy(self.uscita, classe=self.base / "classe.txt")
+        self.assertEqual(dopo["segnalazioni"], [])
+        self.assertEqual(dopo["testi"], 1)
 
 
 class TestTrascodifica(unittest.TestCase):
@@ -1198,11 +1240,26 @@ class TestTrascodifica(unittest.TestCase):
         esito = trascodifica.esporta_feedback(tabella)
         self.assertEqual(esito["creati"], 2)
         nomi = sorted(p.name for p in esito["cartella"].iterdir())
-        self.assertEqual(nomi, ["DA_ABBINARE_KLMNO.txt", "Mario Rossi.txt"])
+        self.assertEqual(nomi, ["DA_ABBINARE_KLMNO.html", "DA_ABBINARE_KLMNO.txt",
+                                "Mario Rossi.html", "Mario Rossi.txt", "indice.html"])
         testo = (esito["cartella"] / "Mario Rossi.txt").read_text(encoding="utf-8")
         self.assertIn("Bravo: aggiungi la conclusione.", testo)
         self.assertIn("Voto: 7", testo)
         self.assertEqual(esito["cartella"].name, comuni.CARTELLA_FEEDBACK)
+        # Scheda HTML stampabile: stessi dati, con marcatore per la pulizia.
+        html = (esito["cartella"] / "Mario Rossi.html").read_text(encoding="utf-8")
+        self.assertTrue(html.startswith("<!DOCTYPE html>"))
+        self.assertIn(trascodifica.MARCATORE_SCHEDA_HTML, html)
+        self.assertIn("Mario Rossi", html)
+        self.assertIn("Bravo: aggiungi la conclusione.", html)
+        self.assertIn("Voto: 7", html)
+        self.assertIn("white-space:pre-wrap", html)
+        self.assertEqual(len(esito["file_html"]), 2)
+        # Indice con i collegamenti alle schede (nomi con spazi codificati nell'href).
+        indice = (esito["cartella"] / trascodifica.FILE_INDICE_FEEDBACK).read_text(encoding="utf-8")
+        self.assertIn("Mario%20Rossi.html", indice)
+        self.assertIn("DA_ABBINARE_KLMNO.html", indice)
+        self.assertIn("2 schede", indice)
 
     def test_esporta_registro(self):
         cartella = self.base / "registro"
@@ -1253,22 +1310,32 @@ class TestTrascodifica(unittest.TestCase):
         self.assertEqual(esito["rimossi"], 0)
         personale = esito["cartella"] / "note_personali.txt"
         personale.write_text("da non eliminare", encoding="utf-8")
+        personale_html = esito["cartella"] / "mia_scheda.html"
+        personale_html.write_text("<html><body>fatta a mano</body></html>", encoding="utf-8")
         comuni.scrivi_righe_csv(
             tabella, ["codice", "studente", "feedback_finale", "voto_docente"],
             [{"codice": "ABCDE", "studente": "Mario Rossi", "feedback_finale": "Bravo."}])
         esito2 = trascodifica.esporta_feedback(tabella)
         self.assertEqual(esito2["creati"], 1)
-        self.assertEqual(esito2["rimossi"], 1)
+        # Rimosse sia la scheda di testo sia quella HTML dello studente non piu' in tabella.
+        self.assertEqual(esito2["rimossi"], 2)
         self.assertTrue((esito2["cartella"] / "Mario Rossi.txt").is_file())
+        self.assertTrue((esito2["cartella"] / "Mario Rossi.html").is_file())
         self.assertFalse((esito2["cartella"] / "Giulia Bianchi.txt").exists())
+        self.assertFalse((esito2["cartella"] / "Giulia Bianchi.html").exists())
         self.assertTrue(personale.is_file())
+        self.assertTrue(personale_html.is_file())
         comuni.scrivi_righe_csv(
             tabella, ["codice", "studente", "feedback_finale", "voto_docente"],
             [{"codice": "ABCDE", "studente": "Mario Rossi", "feedback_finale": ""}])
         esito3 = trascodifica.esporta_feedback(tabella)
         self.assertEqual(esito3["creati"], 0)
-        self.assertEqual(esito3["rimossi"], 1)
+        self.assertEqual(esito3["rimossi"], 2)
         self.assertTrue(personale.is_file())
+        self.assertTrue(personale_html.is_file())
+        # Anche senza schede l'indice resta aggiornato (lo dice esplicitamente).
+        indice = (esito3["cartella"] / trascodifica.FILE_INDICE_FEEDBACK).read_text(encoding="utf-8")
+        self.assertIn("Nessuna scheda", indice)
 
     def test_scheda_feedback_codice_insicuro(self):
         cartella = self.base / "feedback-codice"

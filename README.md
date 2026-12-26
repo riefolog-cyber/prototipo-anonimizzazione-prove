@@ -6,7 +6,7 @@ le **anonimizza**, le fa **rivedere al docente**, prepara **un unico file per l'
 (con segnalazioni e feedback, **mai il voto**) e infine **trascrive la risposta dell'IA in una
 tabella Excel** con codice → studente e colonne vuote per il voto del docente.
 
-Versione attuale: **0.42.1** (vedi `CHANGELOG.md`). Per iniziare in fretta: **`GUIDA_RAPIDA.md`**.
+Versione attuale: **0.43.0** (vedi `CHANGELOG.md`). Per iniziare in fretta: **`GUIDA_RAPIDA.md`**.
 
 ## Avvio facile con la finestra grafica (consigliato)
 
@@ -23,7 +23,9 @@ Doppio clic su **`avvia_gui.bat`** nella cartella del programma: si apre la fine
   (`.txt`, `.docx`, `.odt`, `.pdf`, immagini) o perché non ne trova.
   I percorsi scelti (e il profilo selezionato) vengono **ricordati** (`impostazioni_gui.json`);
   nella stessa cartella si può aggiungere `"larghezza_compatto": 1000` per cambiare la soglia
-  (in pixel, predefinita 900) sotto la quale la finestra usa il layout compatto.
+  (in pixel, predefinita 900) sotto la quale la finestra usa il layout compatto. Anche lo
+  **zoom dell'interfaccia** (predefinito 100, intervallo 80–140) viene salvato lì
+  (`zoom_interfaccia`).
 - **1 - Anonimizza e rivedi**: elenco delle prove con codice casuale, studente, file, stato
   e **colonna con il voto del docente** (dalla tabella, se già compilato);
   filtro di ricerca (**Ctrl+F** per raggiungerlo, **Esc** per svuotarlo) con conteggio
@@ -48,7 +50,15 @@ Doppio clic su **`avvia_gui.bat`** nella cartella del programma: si apre la fine
   file di `revisione/` (le prove escluse restano fuori) mostrando codice, occorrenze e prima
   riga trovata, e lo **sostituisce in blocco**: prima di sostituire i testi attuali vengono
   copiati in `backup/` (`revisione_*.txt.bak`), `testo_originale.txt` non viene toccato e la
-  conferma di revisione si azzera (il file per l'IA va rigenerato).
+  conferma di revisione si azzera (il file per l'IA va rigenerato). Se il termine cambia, il
+  pulsante di sostituzione si disattiva finché non si preme **Cerca** (la sostituzione
+  ricalcola comunque i risultati per il termine attuale); cercare e sostituire lo stesso
+  testo viene rifiutato con un messaggio.
+  Con **Scansiona privacy** (menu File → "Scansiona i testi in revisione…") una finestra
+  controlla tutte le prove attive e mostra, con codice e numero di riga, i **nomi di
+  `classe.txt`**, i **dati personali** (email, telefoni, codici fiscali) e i **termini
+  extra** ancora presenti; doppio clic (o pulsante) apre il testo nell'editor. Le prove
+  escluse e `testo_originale.txt` non vengono esaminati e nulla viene modificato.
 - **2 - Crea il file da dare all'agente IA**: si abilita solo dopo aver spuntato
   "Ho letto e corretto i testi in revisione/" (la conferma si azzera quando rilanci il
   punto 1 o cambi cartella prove/uscita); se consegna o griglia mancano (o il file non
@@ -98,9 +108,11 @@ Doppio clic su **`avvia_gui.bat`** nella cartella del programma: si apre la fine
   La tabella riporta,
   oltre alle segnalazioni, `voto_proposto_ia` e `motivazione_voto` dell'IA e le tre colonne
   vuote del docente: `voto_docente`, `decisione_docente`, `note_docente`. Il pulsante
-  **Crea schede feedback** genera una scheda `.txt` per studente (dal `feedback_finale`, più
-  il voto se compilato) nella cartella `NON_CONDIVIDERE_schede_feedback/` e rimuove le
-  schede rimaste da studenti non più presenti in tabella (senza toccare altri file). Se il file per
+  **Crea schede feedback** genera per ogni studente una scheda `.txt` e una **scheda HTML
+  stampabile** (dal `feedback_finale`, più il voto se compilato) nella cartella
+  `NON_CONDIVIDERE_schede_feedback/`, insieme a un **`indice.html`** con i collegamenti; le
+  schede rimaste da studenti non più presenti in tabella vengono rimosse (testo e HTML
+  generati dal programma, senza toccare altri file). Se il file per
   l'IA chiedeva la proposta di voto e la risposta non la contiene, la GUI mostra un avviso
   e prepara `richiesta_voto.txt` (istruzioni + file per l'IA) da copiare negli appunti con
   un clic per chiedere di nuovo le due colonne. Dal menu **File → Esporta registro voti…**
@@ -125,7 +137,8 @@ Doppio clic su **`avvia_gui.bat`** nella cartella del programma: si apre la fine
   rapida; la sezione 3 mostra un riepilogo dell'ultima tabella creata. Editor, anteprime e
   finestra **Diff** condividono la stessa testata con etichetta "Modifica"/"Sola lettura"/
   "Solo locale"; gli strumenti del punto 1 (Apri revisione/rapporto, Esporta HTML,
-  Sostituzioni, Cifra/Decifra mappa, Diff, Cerca nelle prove) sono in una griglia ordinata di pulsanti. Gli
+  Sostituzioni, Cifra/Decifra mappa, Diff, Cerca nelle prove, Scansiona privacy) sono in una
+  griglia ordinata di 9 pulsanti (3×3). Gli
   avvisi importanti compaiono in una finestrella (es. impostazioni non più valide, prove
   senza testo, proposta di voto mancante, codici sconosciuti nella risposta).
 - **Diff affiancato**: il pulsante **Diff** apre una finestra con testo originale e testo
@@ -171,6 +184,11 @@ Doppio clic su **`avvia_gui.bat`** nella cartella del programma: si apre la fine
 - **Zoom del testo** in editor e anteprime: **Ctrl+più / Ctrl+meno**, **Ctrl+rotella** del
   mouse e **Ctrl+0** per ripristinare la dimensione. Il **capo automatico** si può
   disattivare dalla barra di ricerca (compare la barra orizzontale per le righe lunghe).
+- **Zoom dell'interfaccia** (menu **Vista**): **Ctrl+più / Ctrl+meno** per ingrandire o
+  ridurre (80–140%, passi del 10%) e **Ctrl+Shift+0** per tornare al 100%; la scelta viene
+  ricordata. Caratteri, tabelle (colonne e altezze righe) e grafici seguono lo zoom; se le
+  colonne dell'elenco non entrano nella finestra compare la barra di scorrimento
+  orizzontale. I tasti **Ctrl+1/2/3/0** restano sulle sezioni.
 
 ### Cosa condividere e cosa no
 
@@ -449,8 +467,8 @@ marcatore `.lotto-docente`.
 ## Test automatici
 
 ```bash
-python -m unittest test_prototipo -v    # 125 test di logica
-python -m unittest test_gui -v          # 42 test dell'interfaccia (finestra nascosta)
+python -m unittest test_prototipo -v    # 126 test di logica
+python -m unittest test_gui -v          # 45 test dell'interfaccia (finestra nascosta)
 ```
 
 Oppure doppio clic su `avvia_test.bat`: esegue entrambe le suite e mostra l'esito (e quali
@@ -470,7 +488,7 @@ propone l'installazione, esegue i test e poi `ruff check .`. La configurazione d
 `pyproject.toml` usa regole estese (E, F, W, B, UP, SIM, C4, PIE, RET), escludendo solo
 E501 (stringhe HTML/CSS e modelli di prompt) e SIM108.
 
-125 test di logica (pochi secondi) + 42 test GUI (saltati se non c'è un desktop):
+126 test di logica (pochi secondi) + 45 test GUI (saltati se non c'è un desktop):
 sostituzioni e segnaposto, varianti senza accenti (OCR), email rimossa prima dei termini,
 CSV sicuro, nomi file condivisi, scrittura atomica, validazione dei codici, profili di
 valutazione (nomi sicuri, creazione, elenco, percorsi; nome non valido rifiutato), mappa e

@@ -31,6 +31,7 @@ from anonimizza import (
     anonimizza,
     carica_elenco,
     compila_termini,
+    dati_personali_residui,
     righe_da_ricontrollare,
 )
 from comuni import (
@@ -209,6 +210,9 @@ def sostituisci_in_revisione(uscita, da, a, ignora_maiuscole=True):
     if not (da or "").strip():
         raise RuntimeError("Indica il testo da sostituire nei testi in revisione/.")
     nuovo_testo = "" if a is None else str(a)
+    if nuovo_testo == da:
+        raise RuntimeError(
+            "Il testo da cercare e quello di sostituzione sono uguali: nessuna modifica.")
     schema = re.compile(re.escape(da), re.IGNORECASE if ignora_maiuscole else 0)
     uscita = Path(uscita)
     cartella_backup = uscita / CARTELLA_BACKUP
@@ -240,6 +244,75 @@ def sostituisci_in_revisione(uscita, da, a, ignora_maiuscole=True):
         pota_backup(cartella_backup, MAX_BACKUP,
                     prefissi=(PREFISSO_BACKUP_REVISIONE,), suffisso=".bak")
     return {"file": modificati, "sostituzioni": sostituzioni, "backup": copie}
+
+
+TIPI_DATI_PERSONALI = {
+    "EMAIL": "email",
+    "TELEFONO": "telefono",
+    "CODICE_FISCALE": "codice fiscale",
+}
+
+
+def scansione_privacy(uscita, classe=None, elenco=None):
+    """Cerca nomi della classe, dati personali e termini extra nei testi di revisione/.
+
+    Guarda solo le prove attive (`revisione/CODICE.txt`): non modifica nulla e non tocca
+    le prove escluse ne' `testo_originale.txt`. Restituisce
+    {"testi": numero di testi esaminati, "segnalazioni": [{"codice", "file", "riga",
+    "tipo", "valore", "testo"}]} con una voce per ogni elemento trovato in una riga.
+    """
+    nomi = carica_classe(classe)
+    schemi_nomi = dict(compila_schemi_nomi(nomi))
+    termini = carica_elenco(elenco) if elenco else []
+    schema_termini = compila_termini(termini) if termini else None
+    testi = testi_revisione(uscita)
+    segnalazioni = []
+    for percorso in testi:
+        try:
+            testo = leggi_testo_limitato(percorso, MAX_TESTO_FILE,
+                                         f"testo revisionato {percorso.stem}")
+        except (OSError, RuntimeError):
+            continue
+        # Prima passata veloce sul testo intero: se non c'e' nulla, la prova e' pulita.
+        normalizzato = senza_accenti(testo)
+        nomi_trovati = [nome for nome, schema in schemi_nomi.items()
+                        if schema.search(normalizzato)]
+        residui = dati_personali_residui(testo)
+        termini_trovati = ({corrispondenza.group(0)
+                            for corrispondenza in schema_termini.finditer(testo)}
+                           if schema_termini is not None else set())
+        if not nomi_trovati and not residui and not termini_trovati:
+            continue
+        for numero, riga in enumerate(testo.splitlines(), start=1):
+            pulita = " ".join(riga.split())
+            if not pulita:
+                continue
+            visti = set()
+            riga_norm = senza_accenti(riga)
+            for nome in nomi_trovati:
+                if schemi_nomi[nome].search(riga_norm):
+                    visti.add(("nome classe", nome.lower()))
+                    segnalazioni.append({
+                        "codice": percorso.stem, "file": percorso, "riga": numero,
+                        "tipo": "nome classe", "valore": nome, "testo": pulita[:120]})
+            for categoria, valore in residui:
+                if valore in riga:
+                    tipo = TIPI_DATI_PERSONALI.get(categoria, categoria.lower())
+                    if (tipo, valore.lower()) not in visti:
+                        visti.add((tipo, valore.lower()))
+                        segnalazioni.append({
+                            "codice": percorso.stem, "file": percorso, "riga": numero,
+                            "tipo": tipo, "valore": valore, "testo": pulita[:120]})
+            if schema_termini is not None:
+                for corrispondenza in schema_termini.finditer(riga):
+                    valore = corrispondenza.group(0)
+                    if ("termine extra", valore.lower()) in visti:
+                        continue
+                    visti.add(("termine extra", valore.lower()))
+                    segnalazioni.append({
+                        "codice": percorso.stem, "file": percorso, "riga": numero,
+                        "tipo": "termine extra", "valore": valore, "testo": pulita[:120]})
+    return {"testi": len(testi), "segnalazioni": segnalazioni}
 
 
 def cartella_lotto_gestita(uscita):

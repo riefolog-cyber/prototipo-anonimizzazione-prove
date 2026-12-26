@@ -2,6 +2,51 @@
 
 Tutte le versioni importanti del prototipo. Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
+## 0.43.0
+
+- **Nuova funzione: Scansiona privacy dei testi di revisione** (pulsante al punto 1 e menu
+  File → "Scansiona i testi in revisione…"). Cerca in tutte le prove attive
+  (`revisione/CODICE.txt`, escluse escluse e `testo_originale.txt`) i **nomi di
+  `classe.txt`**, i **dati personali** (email, telefoni, codici fiscali) e i **termini
+  extra** eventualmente rimasti, con codice, numero di riga, tipo, valore e riga del testo;
+  doppio clic (o pulsante) apre il testo nell'editor. La scansione usa una prima passata
+  veloce sul testo intero e riga per riga solo per le prove che contengono qualcosa; non
+  modifica nulla (`lotto.scansione_privacy`). Il **Controllo del lotto** ha la nuova riga
+  "Nomi e dati nei testi" con l'esito e i codici coinvolti.
+- **Schede feedback anche in HTML stampabile**: `esporta_feedback` crea, accanto al `.txt`,
+  una scheda `.html` per studente (palette e CSS di stampa coerenti, feedback con a capo
+  conservati, voto se compilato) e un `indice.html` con i collegamenti alle schede; la
+  pulizia delle schede orfane riconosce e rimuove anche i file HTML generati dal programma
+  (marcatore dedicato) e lascia intatti quelli aggiunti a mano. Ritorno arricchito con
+  `file_html` e `indice`.
+- **Zoom dell'interfaccia principale** (menu **Vista**, **Ctrl+più / Ctrl+meno**,
+  **Ctrl+Shift+0** per 100%): intervallo 80–140% a passi di 10, salvato in
+  `impostazioni_gui.json` (`zoom_interfaccia`). Lo zoom scala i caratteri (tk scaling) e le
+  misure in pixel di tabelle e grafici (colonne, altezze righe, barre statistiche); i
+  comandi "1/2/3/0" restano sulle sezioni. La barra orizzontale dell'elenco prove compare
+  ora quando le colonne non entrano (anche per effetto dello zoom), non solo sotto i 900 px.
+- **Griglia strumenti del punto 1** riorganizzata in 3×3 pulsanti (9 strumenti).
+- **Test**: 171 test (126 di logica + 45 GUI; 1 saltato se manca LibreOffice).
+
+## 0.42.2
+
+- **Corretto un difetto della ricerca in blocco**: se il termine da cercare veniva cambiato
+  senza premere "Cerca", il pulsante di sostituzione restava attivo e il riepilogo di
+  conferma mostrava i conteggi del termine precedente. Ora il pulsante si disattiva finché
+  non si cerca, con l'avviso "Termine cambiato: premi Cerca per aggiornare i risultati", e
+  la sostituzione ricalcola comunque i risultati per il termine attuale prima di chiedere
+  conferma. Una sostituzione con testo uguale a quello cercato viene rifiutata con un
+  messaggio (prima riscriveva i file creando backup inutili; anche
+  `lotto.sostituisci_in_revisione` ora solleva un errore chiaro in quel caso).
+- **Corretto un falso positivo del punto 2**: il controllo "Nessun testo" considerava anche
+  `revisione/testo_originale.txt` (usato solo dal Diff), quindi si poteva creare un file per
+  l'IA senza prove. Ora servono testi di prove attive (`lotto.testi_revisione`).
+- **Finestra Controllo del lotto più compatta**: colonne ridotte (Situazione 390, Cosa fare
+  280) e larghezza minima 940 px, per stare in schermi da 1024 px.
+- **Test**: 168 test (125 di logica + 43 GUI; 1 saltato se manca LibreOffice). Nuove
+  verifiche di regressione su termine cambiato, sostituzione con testo uguale e punto 2 con
+  il solo `testo_originale.txt`.
+
 ## 0.42.1
 
 - **Verifiche riproducibili**: nuovo `pyproject.toml` con la configurazione di `ruff` usata

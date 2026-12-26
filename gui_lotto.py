@@ -135,6 +135,11 @@ HINT_EXCEL = ("Excel salvato dopo la tabella CSV: premi 'Importa da Excel' per r
               "voti, decisioni, note e feedback.")
 TESTO_RISERVATEZZA = "Solo locale · esce solo DA_CONDIVIDERE_con_agente.md"
 LARGHEZZA_LAYOUT_COMPATTO = 900  # sotto questa larghezza la finestra usa il layout compatto
+ZOOM_INTERFACCIA_DEFAULT = 100
+ZOOM_INTERFACCIA_MIN = 80
+ZOOM_INTERFACCIA_MAX = 140
+PASSO_ZOOM_INTERFACCIA = 10
+_SCALING_BASE = None  # valore di tk scaling a 100% (impostato all'avvio dell'app)
 
 
 def _mano_sui_pulsanti(widget):
@@ -160,6 +165,21 @@ def _rendi_cliccabile(widget, comando):
     widget.bind("<Return>", lambda _evento: comando())
     widget.bind("<space>", lambda _evento: comando())
     return widget
+
+
+def _fattore_scaling(widget):
+    """Fattore di zoom dell'interfaccia (1.0 = 100%), da tk scaling rispetto all'avvio."""
+    try:
+        scala = float(widget.tk.call("tk", "scaling"))
+    except (tk.TclError, ValueError, TypeError):
+        return 1.0
+    base = _SCALING_BASE or scala
+    return max(0.5, min(3.0, scala / base)) if base else 1.0
+
+
+def _px_zoom(widget, valore):
+    """Misura in pixel adattata allo zoom dell'interfaccia (colonne, altezze)."""
+    return int(round(valore * _fattore_scaling(widget)))
 
 
 def _abilita_dpi():
@@ -1116,6 +1136,10 @@ class FinestraStatistiche(tk.Toplevel):
         self.configure(bg=COLORI["sfondo"])
         self.transient(genitore)
         self.uscita = Path(uscita)
+        # Le misure del grafico seguono lo zoom dell'interfaccia (1.0 = 100%).
+        self.LARGHEZZA_BARRA = _px_zoom(self, self.LARGHEZZA_BARRA)
+        self.LARGHEZZA_ETICHETTA = _px_zoom(self, self.LARGHEZZA_ETICHETTA)
+        self.PASSO_RIGA = _px_zoom(self, self.PASSO_RIGA)
         _testata_finestra(
             self, "Statistiche del lotto",
             "Riepilogo locale di prove, testi in revisione e tabella voti",
@@ -1265,7 +1289,7 @@ class FinestraBackup(tk.Toplevel):
                 ("tipo", "Tipo", 80), ("file", "File di backup", 340),
                 ("data", "Data e ora", 160), ("dimensione", "Dimensione", 100)):
             self.tree.heading(colonna, text=titolo)
-            self.tree.column(colonna, width=larghezza, anchor="w")
+            self.tree.column(colonna, width=_px_zoom(self, larghezza), anchor="w")
         self.tree.pack(fill="both", expand=True)
         self.tree.tag_configure("dispari", background=COLORI["superficie_alt"])
         self.tree.bind("<<TreeviewSelect>>", lambda _evento: self._mostra_anteprima())
@@ -1473,7 +1497,7 @@ class FinestraTabella(tk.Toplevel):
             show="headings", selectmode="browse")
         for colonna, titolo, larghezza in self.COLONNE:
             self.tree.heading(colonna, text=titolo)
-            self.tree.column(colonna, width=larghezza, anchor="w")
+            self.tree.column(colonna, width=_px_zoom(self, larghezza), anchor="w")
         self.tree.pack(side="left", fill="both", expand=True)
         scorri = ttk.Scrollbar(elenco, command=self.tree.yview)
         self.tree.configure(yscrollcommand=scorri.set)
@@ -1605,7 +1629,7 @@ def _righe_testo(numero, singolare="riga", plurale="righe"):
     return f"{numero} {singolare if numero == 1 else plurale}"
 
 
-def dati_controllo(uscita, classe=None, proponi_voto=None):
+def dati_controllo(uscita, classe=None, proponi_voto=None, elenco=None):
     """Controlli prima di condividere il file per l'IA e prima di chiudere il lotto.
 
     Restituisce un elenco di voci {"livello", "titolo", "dettaglio", "consiglio"} con
@@ -1644,6 +1668,26 @@ def dati_controllo(uscita, classe=None, proponi_voto=None):
     else:
         aggiungi("ok", "Testi in revisione",
                  f"{pronte} testi pronti, {escluse} escluse dal docente.")
+    if pronte and not cifrata:
+        try:
+            esito_scan = lotto.scansione_privacy(uscita, classe=classe, elenco=elenco)
+        except (OSError, RuntimeError):
+            aggiungi("attenzione", "Nomi e dati nei testi",
+                     "Scansione non riuscita (classe.txt o termini extra illeggibili).",
+                     "Controlla i percorsi e riprova.")
+        else:
+            trovate = esito_scan["segnalazioni"]
+            if trovate:
+                coinvolti = sorted({voce["codice"] for voce in trovate})
+                elenco_codici = ", ".join(coinvolti[:5]) + (" ..." if len(coinvolti) > 5 else "")
+                aggiungi("problema", "Nomi e dati nei testi",
+                         f"{_righe_testo(len(trovate), 'elemento', 'elementi')} in "
+                         f"{_righe_testo(len(coinvolti), 'testo', 'testi')}: {elenco_codici}.",
+                         "Apri 'Scansiona privacy' e correggi.")
+            else:
+                extra = " o termine extra" if elenco else ""
+                aggiungi("ok", "Nomi e dati nei testi",
+                         f"Nessun nome, dato personale{extra} nei testi.")
     da_abbinare = [riga["codice"] for riga in mappa.values()
                    if (riga.get("studente") or "").strip().upper() == "DA_ABBINARE"]
     if da_abbinare:
@@ -1764,18 +1808,19 @@ def dati_controllo(uscita, classe=None, proponi_voto=None):
 class FinestraControllo(tk.Toplevel):
     """Elenco dei controlli del lotto, con esito e cosa fare per ogni punto."""
 
-    COLONNE = (("esito", "Esito", 84), ("controllo", "Controllo", 165),
-               ("dettaglio", "Situazione", 420), ("consiglio", "Cosa fare", 300))
+    COLONNE = (("esito", "Esito", 84), ("controllo", "Controllo", 160),
+               ("dettaglio", "Situazione", 390), ("consiglio", "Cosa fare", 280))
 
-    def __init__(self, genitore, uscita, classe=None, proponi_voto=None):
+    def __init__(self, genitore, uscita, classe=None, proponi_voto=None, elenco=None):
         super().__init__(genitore)
         self.title("Controllo del lotto")
-        self.minsize(1000, 440)
+        self.minsize(940, 440)
         self.configure(bg=COLORI["sfondo"])
         self.transient(genitore)
         self.uscita = Path(uscita)
         self.classe = classe
         self.proponi_voto = proponi_voto
+        self.elenco = elenco
         _testata_finestra(
             self, "Controllo del lotto",
             "Verifiche prima di condividere il file per l'IA e prima di chiudere il lotto",
@@ -1794,7 +1839,7 @@ class FinestraControllo(tk.Toplevel):
                                  style="Controllo.Treeview")
         for colonna, titolo, larghezza in self.COLONNE:
             self.tree.heading(colonna, text=titolo)
-            self.tree.column(colonna, width=larghezza, anchor="w",
+            self.tree.column(colonna, width=_px_zoom(self, larghezza), anchor="w",
                              stretch=colonna in ("dettaglio", "consiglio"))
         self.tree.pack(side="left", fill="both", expand=True)
         scorri = ttk.Scrollbar(cornice, orient="vertical", command=self.tree.yview)
@@ -1819,7 +1864,8 @@ class FinestraControllo(tk.Toplevel):
         for elemento in self.tree.get_children():
             self.tree.delete(elemento)
         try:
-            voci = dati_controllo(self.uscita, classe=self.classe, proponi_voto=self.proponi_voto)
+            voci = dati_controllo(self.uscita, classe=self.classe, proponi_voto=self.proponi_voto,
+                                  elenco=self.elenco)
         except (OSError, RuntimeError) as errore:
             voci = [{"livello": "problema", "titolo": "Controllo",
                      "dettaglio": f"Non riuscito: {errore}", "consiglio": ""}]
@@ -1858,6 +1904,7 @@ class FinestraCercaRevisione(tk.Toplevel):
         self.uscita = Path(uscita)
         self.al_dopo = al_dopo
         self._risultati = []
+        self._termine_cercato = None
         _testata_finestra(
             self, "Cerca nelle prove",
             "Cerca e sostituisci in tutti i testi di revisione/ (le prove escluse restano intatte)",
@@ -1878,6 +1925,8 @@ class FinestraCercaRevisione(tk.Toplevel):
         self.var_ignora = tk.BooleanVar(value=True)
         ttk.Checkbutton(riga1, text="Ignora maiuscole e minuscole", variable=self.var_ignora,
                         style="Strumenti.TCheckbutton").pack(side="left", padx=(12, 0))
+        # Se il termine cambia, i risultati mostrati non sono piu' validi: serve "Cerca".
+        self.var_trova.trace_add("write", lambda *_argomenti: self._termine_cambiato())
         riga2 = ttk.Frame(strumenti, style="Strumenti.TFrame")
         riga2.pack(fill="x", pady=(8, 0))
         ttk.Label(riga2, text="Sostituisci con", style="EtichettaStrumenti.TLabel").pack(
@@ -1899,7 +1948,7 @@ class FinestraCercaRevisione(tk.Toplevel):
                                  show="headings", selectmode="browse", height=6)
         for colonna, titolo, larghezza in self.COLONNE:
             self.tree.heading(colonna, text=titolo)
-            self.tree.column(colonna, width=larghezza, anchor="w")
+            self.tree.column(colonna, width=_px_zoom(self, larghezza), anchor="w")
         self.tree.pack(side="left", fill="both", expand=True)
         scorri = ttk.Scrollbar(cornice, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scorri.set)
@@ -1926,11 +1975,22 @@ class FinestraCercaRevisione(tk.Toplevel):
                              values=(voce["codice"], voce["occorrenze"], voce["esempio"]),
                              tags=("dispari",) if indice % 2 else ())
 
+    def _termine_cambiato(self):
+        """Il termine da cercare e' cambiato: disattiva la sostituzione finche' non si cerca."""
+        if self.var_trova.get() == self._termine_cercato:
+            return
+        with contextlib.suppress(tk.TclError):
+            self.btn_sostituisci.configure(state="disabled")
+            if self._termine_cercato is not None:
+                self.lbl_esito.configure(
+                    text="Termine cambiato: premi Cerca per aggiornare i risultati.")
 
     def _cerca(self):
+        termine = self.var_trova.get()
+        self._termine_cercato = termine
         try:
             self._risultati = lotto.cerca_in_revisione(
-                self.uscita, self.var_trova.get(), bool(self.var_ignora.get()))
+                self.uscita, termine, bool(self.var_ignora.get()))
         except (OSError, RuntimeError) as errore:
             self._risultati = []
             self._mostra_risultati()
@@ -1953,7 +2013,15 @@ class FinestraCercaRevisione(tk.Toplevel):
         termine = self.var_trova.get()
         if not termine.strip():
             return
-        if not self._risultati:
+        nuovo = self.var_sostituisci.get()
+        if termine == nuovo:
+            messagebox.showinfo(
+                "Sostituzione in blocco",
+                "Il testo da cercare e quello di sostituzione sono uguali: nessuna modifica.",
+                parent=self)
+            return
+        if termine != self._termine_cercato or not self._risultati:
+            # Ricalcola sempre per il termine attuale: i numeri del riepilogo restano veri.
             self._cerca()
         if not self._risultati:
             return
@@ -1962,14 +2030,14 @@ class FinestraCercaRevisione(tk.Toplevel):
         altro = f" e altri {len(self._risultati) - 12}" if len(self._risultati) > 12 else ""
         if not messagebox.askyesno(
                 "Sostituzione in blocco",
-                f"Sostituire {termine!r} con {self.var_sostituisci.get()!r} in {totale} "
+                f"Sostituire {termine!r} con {nuovo!r} in {totale} "
                 f"occorrenze ({len(self._risultati)} file: {elenco}{altro})?\n\n"
                 "I testi attuali vengono prima copiati in backup/. "
                 "Dopo la sostituzione va rigenerato il file per l'IA (punto 2).", parent=self):
             return
         try:
             esito = lotto.sostituisci_in_revisione(
-                self.uscita, termine, self.var_sostituisci.get(), bool(self.var_ignora.get()))
+                self.uscita, termine, nuovo, bool(self.var_ignora.get()))
         except (OSError, RuntimeError) as errore:
             messagebox.showerror("Sostituzione non riuscita", str(errore), parent=self)
             return
@@ -1979,6 +2047,129 @@ class FinestraCercaRevisione(tk.Toplevel):
                   f"(copie originali in backup/). Rigenera il file per l'IA (punto 2)."))
         if self.al_dopo:
             self.al_dopo()
+
+
+class FinestraScansionePrivacy(tk.Toplevel):
+    """Scansione dei testi di revisione: nomi della classe, dati personali, termini extra."""
+
+    COLONNE = (("codice", "Codice", 80), ("riga", "Riga", 55), ("tipo", "Tipo", 120),
+               ("trovato", "Trovato", 170), ("testo", "Riga del testo", 330))
+
+    def __init__(self, genitore, uscita, classe=None, elenco=None, al_apri=None):
+        super().__init__(genitore)
+        self.title("Scansione testi in revisione")
+        self.minsize(820, 480)
+        self.configure(bg=COLORI["sfondo"])
+        self.transient(genitore)
+        self.uscita = Path(uscita)
+        self.classe = classe
+        self.elenco = elenco
+        self.al_apri = al_apri
+        self._segnalazioni = []
+        _testata_finestra(
+            self, "Scansione testi in revisione",
+            "Nomi della classe, dati personali e termini extra nei testi di revisione/",
+            etichetta="Solo locale", colore_etichetta=COLORI["testo_tenue"])
+
+        esterno = ttk.Frame(self, padding=(20, 16, 20, 16))
+        esterno.pack(fill="both", expand=True)
+        self.lbl_riepilogo = tk.Label(esterno, text="", bg=COLORI["sfondo"], fg=COLORI["testo"],
+                                      font=FONT_BASE, anchor="w", justify="left",
+                                      wraplength=760)
+        self.lbl_riepilogo.pack(fill="x", pady=(0, 10))
+        cornice = ttk.Frame(esterno, style="Card.TFrame")
+        cornice.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(cornice, columns=tuple(c for c, _t, _l in self.COLONNE),
+                                 show="headings", selectmode="browse", height=9,
+                                 style="Controllo.Treeview")
+        for colonna, titolo, larghezza in self.COLONNE:
+            self.tree.heading(colonna, text=titolo)
+            self.tree.column(colonna, width=_px_zoom(self, larghezza), anchor="w",
+                             stretch=colonna == "testo")
+        self.tree.pack(side="left", fill="both", expand=True)
+        scorri = ttk.Scrollbar(cornice, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scorri.set)
+        scorri.pack(side="right", fill="y")
+        self.tree.tag_configure("nome", foreground=COLORI["errore"])
+        self.tree.tag_configure("dato", foreground=COLORI["errore"])
+        self.tree.tag_configure("termine", foreground=COLORI["attenzione"])
+        self.tree.tag_configure("dispari", background=COLORI["superficie_alt"])
+        self.tree.bind("<<TreeviewSelect>>", lambda _evento: self._aggiorna_pulsanti())
+        self.tree.bind("<Double-1>", lambda _evento: self._apri_selezionato())
+        self.tree.bind("<Return>", lambda _evento: self._apri_selezionato())
+
+        barra = ttk.Frame(esterno)
+        barra.pack(fill="x", pady=(10, 0))
+        ttk.Button(barra, text="Scansiona", style="Secondario.TButton",
+                   command=self._scansiona).pack(side="left")
+        self.btn_apri = ttk.Button(barra, text="Apri testo selezionato",
+                                   style="Secondario.TButton",
+                                   command=self._apri_selezionato, state="disabled")
+        self.btn_apri.pack(side="left", padx=(8, 0))
+        ttk.Button(barra, text="Chiudi", style="Primario.TButton",
+                   command=self.destroy).pack(side="right")
+        self.lbl_esito = tk.Label(barra, text="", bg=COLORI["sfondo"], fg=COLORI["testo_tenue"],
+                                  font=FONT_PICCOLO, anchor="w", justify="left",
+                                  wraplength=400)
+        self.lbl_esito.pack(side="left", fill="x", expand=True, padx=(12, 0))
+        self.bind("<Escape>", lambda _evento: self.destroy())
+        self._scansiona()
+        _mano_sui_pulsanti(self)
+
+
+    def _scansiona(self):
+        for elemento in self.tree.get_children():
+            self.tree.delete(elemento)
+        try:
+            esito = lotto.scansione_privacy(self.uscita, classe=self.classe, elenco=self.elenco)
+        except (OSError, RuntimeError) as errore:
+            self._segnalazioni = []
+            self.lbl_riepilogo.configure(text=f"Scansione non riuscita: {errore}")
+            self.lbl_esito.configure(text="")
+            self._aggiorna_pulsanti()
+            return
+        self._segnalazioni = esito["segnalazioni"]
+        for indice, voce in enumerate(self._segnalazioni):
+            tag = ("nome" if voce["tipo"] == "nome classe"
+                   else "termine" if voce["tipo"] == "termine extra" else "dato")
+            tags = (tag, "dispari") if indice % 2 else (tag,)
+            self.tree.insert("", "end", iid=str(indice),
+                             values=(voce["codice"], voce["riga"], voce["tipo"],
+                                     voce["valore"], voce["testo"]), tags=tags)
+        parti = [f"{esito['testi']} testi esaminati"]
+        if self.classe:
+            parti.append("nomi da classe.txt")
+        if self.elenco:
+            parti.append("termini extra")
+        self.lbl_riepilogo.configure(text=" - ".join(parti) + ".")
+        if self._segnalazioni:
+            codici = sorted({voce["codice"] for voce in self._segnalazioni})
+            self.lbl_esito.configure(
+                text=(f"{_righe_testo(len(self._segnalazioni), 'elemento', 'elementi')} in "
+                      f"{_righe_testo(len(codici), 'testo', 'testi')}. "
+                      "Doppio clic per aprire il testo."),
+                fg=COLORI["errore"])
+        else:
+            self.lbl_esito.configure(
+                text="Nessun nome, dato personale o termine extra trovato.", fg=COLORI["ok"])
+        self._aggiorna_pulsanti()
+
+    def _selezionata(self):
+        selezione = self.tree.selection()
+        if not selezione:
+            return None
+        indice = int(selezione[0])
+        return self._segnalazioni[indice] if 0 <= indice < len(self._segnalazioni) else None
+
+    def _aggiorna_pulsanti(self):
+        with contextlib.suppress(tk.TclError):
+            self.btn_apri.configure(
+                state="normal" if self._selezionata() and self.al_apri else "disabled")
+
+    def _apri_selezionato(self):
+        voce = self._selezionata()
+        if voce and self.al_apri:
+            self.al_apri(voce["codice"])
 
 
 class _Tooltip:
@@ -2042,6 +2233,15 @@ class App(tk.Tk):
         self._profilo_iniziale = impostazioni.get("profilo") or ""
         self._larghezza_compatto = int(
             impostazioni.get("larghezza_compatto") or LARGHEZZA_LAYOUT_COMPATTO)
+        self._zoom_interfaccia = int(
+            impostazioni.get("zoom_interfaccia") or ZOOM_INTERFACCIA_DEFAULT)
+        # Zoom dell'interfaccia: si scala tk scaling (i font sono in punti) e le misure
+        # in pixel delle tabelle; i valori di riferimento restano quelli a 100%.
+        self._scaling_base = float(self.tk.call("tk", "scaling"))
+        global _SCALING_BASE
+        _SCALING_BASE = self._scaling_base
+        self.tk.call("tk", "scaling",
+                     self._scaling_base * self._zoom_interfaccia / 100.0)
         self.var_prove = tk.StringVar(value=impostazioni.get("prove") or _valore_iniziale(DEMO / "prove", BASE / "prove"))
         self.var_classe = tk.StringVar(value=impostazioni.get("classe") or _valore_iniziale(DEMO / "classe.txt", BASE / "classe.txt"))
         self.var_uscita = tk.StringVar(value=impostazioni.get("uscita") or _valore_iniziale(DEMO / "uscita", BASE / "uscita-classe"))
@@ -2106,7 +2306,7 @@ class App(tk.Tk):
             return {}
         tipi = {"prove": str, "classe": str, "uscita": str, "consegna": str,
                 "griglia": str, "elenco": str, "istruzioni": str, "profilo": str,
-                "proponi_voto": bool, "larghezza_compatto": int}
+                "proponi_voto": bool, "larghezza_compatto": int, "zoom_interfaccia": int}
         validi = {
             chiave: valore for chiave, valore in dati.items()
             if chiave in tipi and isinstance(valore, tipi[chiave])
@@ -2116,6 +2316,9 @@ class App(tk.Tk):
         soglia = validi.get("larghezza_compatto")
         if isinstance(soglia, int) and not (800 <= soglia <= 4000):
             validi.pop("larghezza_compatto", None)
+        zoom = validi.get("zoom_interfaccia")
+        if isinstance(zoom, int) and not (ZOOM_INTERFACCIA_MIN <= zoom <= ZOOM_INTERFACCIA_MAX):
+            validi.pop("zoom_interfaccia", None)
         # i percorsi salvati che non esistono piu' (cartelle spostate/rimosse) vengono scartati:
         # si torna al valore predefinito, cosi' il programma non cerca prove in posti spariti
         for chiave in ("prove", "classe", "consegna", "griglia", "istruzioni", "elenco"):
@@ -2146,6 +2349,8 @@ class App(tk.Tk):
             "proponi_voto": bool(self.var_proponi_voto.get()),
             "larghezza_compatto": int(getattr(self, "_larghezza_compatto",
                                              LARGHEZZA_LAYOUT_COMPATTO)),
+            "zoom_interfaccia": int(getattr(self, "_zoom_interfaccia",
+                                            ZOOM_INTERFACCIA_DEFAULT)),
         }
         with contextlib.suppress(OSError):
             scrivi_testo_sicuro(BASE / FILE_IMPOSTAZIONI, json.dumps(dati, ensure_ascii=False, indent=2) + "\n")
@@ -2157,6 +2362,7 @@ class App(tk.Tk):
         with contextlib.suppress(tk.TclError):
             stile.theme_use("clam")
         self.configure(bg=COLORI["sfondo"])
+        fattore = self._zoom_interfaccia / 100.0
         stile.configure(".", background=COLORI["sfondo"], foreground=COLORI["testo"],
                         font=FONT_BASE, focuscolor=COLORI["primario"])
         stile.configure("TFrame", background=COLORI["sfondo"])
@@ -2263,11 +2469,11 @@ class App(tk.Tk):
                   background=[("active", COLORI["primario"]),
                               ("pressed", COLORI["primario_hover"])])
         stile.configure("Treeview", background="#FFFFFF", fieldbackground="#FFFFFF",
-                        foreground=COLORI["testo"], rowheight=44, bordercolor=COLORI["bordo"],
-                        font=FONT_BASE, borderwidth=0)
+                        foreground=COLORI["testo"], rowheight=max(30, round(44 * fattore)),
+                        bordercolor=COLORI["bordo"], font=FONT_BASE, borderwidth=0)
         stile.configure("Controllo.Treeview", background="#FFFFFF", fieldbackground="#FFFFFF",
-                        foreground=COLORI["testo"], rowheight=34, bordercolor=COLORI["bordo"],
-                        font=FONT_PICCOLO, borderwidth=0)
+                        foreground=COLORI["testo"], rowheight=max(24, round(34 * fattore)),
+                        bordercolor=COLORI["bordo"], font=FONT_PICCOLO, borderwidth=0)
         stile.map("Controllo.Treeview",
                   background=[("selected", COLORI["selezione"])],
                   foreground=[("selected", COLORI["testo"])])
@@ -2435,10 +2641,12 @@ class App(tk.Tk):
             "Ctrl+Shift+T statistiche, Ctrl+Shift+B backup, Ctrl+Shift+V verifica file IA,\n"
             "Ctrl+Shift+K controllo del lotto, Ctrl+Shift+I importa modifiche da Excel\n"
             "   (annullabili dal menu File).\n"
+            "Zoom interfaccia: Ctrl+piu'/Ctrl+meno, Ctrl+Shift+0 per 100% (menu Vista).\n"
             "Clic sulla barra in alto per andare a una sezione; tasto destro su un percorso\n"
             "per copiarlo o aprire la sua cartella.\n"
             "Clic sugli indicatori Pronte/Da controllare/Escluse per filtrare l'elenco.\n"
             "Con 'Cerca nelle prove' trovi e sostituisci un testo in tutti i file di revisione/.\n"
+            "Con 'Scansiona privacy' cerchi nomi, dati personali e termini extra nei testi.\n"
             "Solo DA_CONDIVIDERE_con_agente.md va all'IA: tutto il resto resta in locale.\n"
             "Clicca gli indicatori OCR/PDF in alto per sapere cosa serve.", parent=self)
 
@@ -2486,6 +2694,8 @@ class App(tk.Tk):
                               command=self._annulla_importazione)
         menu_file.add_command(label="Cerca e sostituisci nelle prove...",
                               command=self._cerca_nelle_prove)
+        menu_file.add_command(label="Scansiona i testi in revisione...",
+                              command=self._scansiona_revisione)
         menu_file.add_command(label="Controllo del lotto...",
                               command=self._mostra_controllo)
         menu_file.add_command(label="Esporta registro voti...",
@@ -2501,6 +2711,17 @@ class App(tk.Tk):
         menu_file.add_separator()
         menu_file.add_command(label="Esci", command=self._chiudi)
         barra.add_cascade(label="File", menu=menu_file)
+        menu_vista = tk.Menu(barra, **opzioni_menu)
+        menu_vista.add_command(
+            label="Ingrandisci interfaccia (Ctrl++)",
+            command=lambda: self._cambia_zoom_interfaccia(PASSO_ZOOM_INTERFACCIA))
+        menu_vista.add_command(
+            label="Riduci interfaccia (Ctrl+-)",
+            command=lambda: self._cambia_zoom_interfaccia(-PASSO_ZOOM_INTERFACCIA))
+        menu_vista.add_command(
+            label="Dimensioni normali (Ctrl+Shift+0)",
+            command=lambda: self._cambia_zoom_interfaccia(0))
+        barra.add_cascade(label="Vista", menu=menu_vista)
         menu_guida = tk.Menu(barra, **opzioni_menu)
         menu_guida.add_command(label="Come si usa", command=self._mostra_aiuto)
         menu_guida.add_command(label="Guida rapida (file)",
@@ -2684,13 +2905,53 @@ class App(tk.Tk):
             with contextlib.suppress(tk.TclError):
                 self.lbl_riservatezza.configure(
                     text="Solo locale" if compatta else TESTO_RISERVATEZZA)
-        if hasattr(self, "scorri_elenco_orizzontale"):
-            with contextlib.suppress(tk.TclError):
-                if compatta:
-                    self.scorri_elenco_orizzontale.grid()
-                else:
-                    self.scorri_elenco_orizzontale.grid_remove()
+        self._adatta_scorrimento_elenco()
         self._aggiorna_chip()
+
+    def _adatta_scorrimento_elenco(self, evento=None):
+        """Mostra la barra orizzontale dell'elenco quando le colonne non entrano nella finestra."""
+        if not hasattr(self, "scorri_elenco_orizzontale"):
+            return
+        try:
+            larghezza = evento.width if evento is not None else self.tree.winfo_width()
+            totale = sum(_px_zoom(self, colonna_larghezza)
+                         for _colonna, _titolo, colonna_larghezza in COLONNE_ELENCO)
+        except tk.TclError:
+            return
+        with contextlib.suppress(tk.TclError):
+            if totale > larghezza:
+                self.scorri_elenco_orizzontale.grid()
+            else:
+                self.scorri_elenco_orizzontale.grid_remove()
+
+    def _cambia_zoom_interfaccia(self, passo=0):
+        """Ctrl+piu'/Ctrl+meno/Ctrl+Shift+0: ingrandisce, riduce o ripristina l'interfaccia."""
+        if passo == 0:
+            nuovo = ZOOM_INTERFACCIA_DEFAULT
+        else:
+            nuovo = self._zoom_interfaccia + passo
+        nuovo = max(ZOOM_INTERFACCIA_MIN, min(ZOOM_INTERFACCIA_MAX, nuovo))
+        if nuovo == self._zoom_interfaccia:
+            return
+        self._zoom_interfaccia = nuovo
+        self._applica_zoom_interfaccia()
+        self._salva_impostazioni()
+        self._stato(f"Zoom interfaccia: {nuovo}% (Ctrl+piu'/meno; Ctrl+Shift+0 per 100%).")
+
+    def _applica_zoom_interfaccia(self):
+        """Applica lo zoom: scala i caratteri (tk scaling) e le altezze/colonne delle tabelle."""
+        fattore = self._zoom_interfaccia / 100.0
+        with contextlib.suppress(tk.TclError):
+            self.tk.call("tk", "scaling", self._scaling_base * fattore)
+            stile = ttk.Style(self)
+            stile.configure("Treeview", rowheight=max(30, round(44 * fattore)))
+            stile.configure("Controllo.Treeview", rowheight=max(24, round(34 * fattore)))
+            if hasattr(self, "tree"):
+                for colonna, _titolo, larghezza in COLONNE_ELENCO:
+                    self.tree.column(colonna, width=_px_zoom(self, larghezza),
+                                     minwidth=_px_zoom(self, larghezza))
+            self.update_idletasks()
+            self._adatta_scorrimento_elenco()
 
     def _costruisci_interfaccia(self):
         self.columnconfigure(0, weight=1)
@@ -2704,6 +2965,13 @@ class App(tk.Tk):
         self.bind("<Control-Shift-V>", lambda _evento: self._verifica_bundle())
         self.bind("<Control-Shift-K>", lambda _evento: self._mostra_controllo())
         self.bind("<Control-Shift-I>", lambda _evento: self._importa_da_excel())
+        self.bind("<Control-plus>", lambda _evento: self._cambia_zoom_interfaccia(
+            PASSO_ZOOM_INTERFACCIA))
+        self.bind("<Control-equal>", lambda _evento: self._cambia_zoom_interfaccia(
+            PASSO_ZOOM_INTERFACCIA))
+        self.bind("<Control-minus>", lambda _evento: self._cambia_zoom_interfaccia(
+            -PASSO_ZOOM_INTERFACCIA))
+        self.bind("<Control-Shift-0>", lambda _evento: self._cambia_zoom_interfaccia(0))
         self.bind("<Control-1>", lambda _evento: self._vai_al_passo("passo1"))
         self.bind("<Control-2>", lambda _evento: self._vai_al_passo("passo2"))
         self.bind("<Control-3>", lambda _evento: self._vai_al_passo("passo3"))
@@ -3105,12 +3373,13 @@ class App(tk.Tk):
             ("Decifra mappa", self._decifra_mappa),
             ("Diff", self._mostra_diff),
             ("Cerca nelle prove", self._cerca_nelle_prove),
+            ("Scansiona privacy", self._scansiona_revisione),
         )
         for indice, (testo, comando) in enumerate(azioni_testa):
             ttk.Button(strumenti, text=testo, style="Strumento.TButton",
                        command=comando).grid(
-                row=indice // 4, column=indice % 4, sticky="ew", padx=(0, 6), pady=(0, 5))
-        for colonna in range(4):
+                row=indice // 3, column=indice % 3, sticky="ew", padx=(0, 6), pady=(0, 5))
+        for colonna in range(3):
             strumenti.columnconfigure(colonna, weight=1)
 
         barra = ttk.Frame(corpo, style="Card.TFrame")
@@ -3135,7 +3404,8 @@ class App(tk.Tk):
         for colonna, titolo, larghezza in COLONNE_ELENCO:
             self.tree.heading(colonna, text=titolo,
                               command=lambda c=colonna: self._ordina_per(c))
-            self.tree.column(colonna, width=larghezza, minwidth=larghezza, anchor="w")
+            self.tree.column(colonna, width=_px_zoom(self, larghezza),
+                             minwidth=_px_zoom(self, larghezza), anchor="w")
         self.tree.tag_configure("attenzione", foreground=COLORI["attenzione"])
         self.tree.tag_configure("pronta", foreground=COLORI["ok"])
         self.tree.tag_configure("esclusa", foreground=COLORI["testo_tenue"])
@@ -3152,6 +3422,7 @@ class App(tk.Tk):
         self.scorri_elenco_orizzontale.grid_remove()
         self.tree.bind("<Double-1>", self._apri_da_tabella)
         self.tree.bind("<Return>", self._apri_da_tabella)
+        self.tree.bind("<Configure>", self._adatta_scorrimento_elenco, add="+")
         self.tree.bind("<<TreeviewSelect>>", lambda _evento: self._selezione_cambiata())
         self.tree.bind("<Button-3>", self._menu_riga_tabella)
         self.lbl_vuoto = ttk.Label(corpo, text="", style="Tenue.TLabel")
@@ -3541,6 +3812,33 @@ class App(tk.Tk):
                                           al_dopo=self._dopo_sostituzione_blocco)
         finestra.focus_set()
 
+    def _scansiona_revisione(self):
+        """Apre la scansione di nomi, dati personali e termini extra nei testi di revisione/."""
+        uscita = self._uscita()
+        if not lotto.testi_revisione(uscita):
+            messagebox.showinfo(
+                "Nessun testo",
+                "Non ci sono testi in revisione/: esegui prima '1) Anonimizza le prove'.")
+            return
+        classe = self.var_classe.get().strip() or None
+        elenco = self.var_elenco.get().strip() or None
+        # Si cercano i nomi solo se l'elenco studenti esiste davvero.
+        classe = classe if classe and _esiste(classe) else None
+        elenco = elenco if elenco and _esiste(elenco) else None
+        finestra = FinestraScansionePrivacy(self, uscita, classe=classe, elenco=elenco,
+                                           al_apri=self._apri_codice_revisione)
+        finestra.focus_set()
+
+    def _apri_codice_revisione(self, codice):
+        """Apre nell'editor il testo revisionato della prova indicata."""
+        percorso = self._uscita() / CARTELLA_REVISIONE / f"{codice}.txt"
+        if percorso.is_file():
+            self._apri_editor(percorso, titolo=f"Revisione prova {codice}")
+        else:
+            messagebox.showinfo(
+                "Testo mancante",
+                f"Il testo {codice}.txt non e' piu' presente in revisione/: riscansione l'elenco.")
+
     def _dopo_sostituzione_blocco(self):
         """Dopo una sostituzione in blocco: elenco aggiornato e conferma revisione da ridare."""
         self._aggiorna_tabella()
@@ -3551,9 +3849,11 @@ class App(tk.Tk):
 
     def _mostra_controllo(self):
         """Finestra con i controlli da fare prima di condividere il file per l'IA."""
+        elenco = self.var_elenco.get().strip() or None
+        elenco = elenco if elenco and _esiste(elenco) else None
         finestra = FinestraControllo(
             self, self._uscita(), classe=self.var_classe.get().strip() or None,
-            proponi_voto=bool(self.var_proponi_voto.get()))
+            proponi_voto=bool(self.var_proponi_voto.get()), elenco=elenco)
         finestra.focus_set()
 
     def _esporta_registro_voti(self):
@@ -4418,11 +4718,8 @@ class App(tk.Tk):
         if problema:
             messagebox.showwarning("Cartella di uscita non valida", problema)
             return
-        try:
-            ha_testi = any((Path(uscita) / CARTELLA_REVISIONE).glob("*.txt"))
-        except OSError:
-            ha_testi = False
-        if not ha_testi:
+        if not lotto.testi_revisione(uscita):
+            # testo_originale.txt non basta: servono testi di prove da inviare all'IA.
             messagebox.showwarning("Nessun testo",
                                    "Nella cartella revisione/ non c'e' nessun testo: esegui prima il punto 1.")
             return
@@ -4565,8 +4862,10 @@ class App(tk.Tk):
                         f"{nota}.")
             return
         self.lbl_esito.configure(
-            text=f"Schede feedback: {esito['creati']} file in {esito['cartella'].name}.{nota}")
-        self._stato(f"Schede feedback create: {esito['creati']} in {esito['cartella'].name}.{nota}")
+            text=(f"Schede feedback: {esito['creati']} in {esito['cartella'].name} "
+                  f"(testo, HTML e indice.html).{nota}"))
+        self._stato(f"Schede feedback create: {esito['creati']} in {esito['cartella'].name} "
+                    f"(testo, HTML e indice.html).{nota}")
 
     def _prepara_richiesta_voto(self):
         """Crea un messaggio pronto per chiedere di nuovo all'IA le due colonne del voto."""
